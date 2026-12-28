@@ -958,6 +958,9 @@ body.is-dragging * {
   color: var(--on-bg);
   font-size: 12px;
   font-weight: 500;
+  max-width: min(90vw, 560px);
+  word-break: break-word;
+  text-align: center;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }

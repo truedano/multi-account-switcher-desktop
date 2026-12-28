@@ -862,6 +862,21 @@ fn export_backup_json(state: tauri::State<'_, AppState>) -> Result<String, Strin
 }
 
 #[tauri::command]
+fn write_backup_file(path: String, contents: String) -> Result<String, String> {
+    std::fs::write(&path, contents.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn read_backup_file(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() as usize > backup_codec::MAX_BACKUP_BYTES {
+        return Err("TooLarge".to_string());
+    }
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn preview_backup_json(raw_json: String) -> Result<BackupPreview, String> {
     let data = backup_codec::decode(&raw_json).map_err(|e| format!("{e:?}"))?;
     Ok(BackupPreview {
@@ -889,6 +904,7 @@ fn apply_backup_json(
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -993,6 +1009,8 @@ pub fn run() {
             clear_finished_downloads,
             open_downloads_folder,
             export_backup_json,
+            write_backup_file,
+            read_backup_file,
             preview_backup_json,
             apply_backup_json,
         ])

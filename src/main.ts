@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   accountBadgeColor,
   buildSections,
@@ -96,20 +97,20 @@ let openMenu: { accountId: string; top: number; right: number } | null = null;
 let suppressClickAfterDrag = false;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
-let appVersion = "0.1.0";
+let appVersion = "0.1.1";
 let isCheckingUpdate = false;
 let pendingUpdate: Update | null = null;
 
 const appEl = document.getElementById("app") as HTMLElement;
 
-function showToast(msg: string): void {
+function showToast(msg: string, durationMs = 2400): void {
   toastText = msg;
   renderToast();
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastText = null;
     renderToast();
-  }, 2400);
+  }, durationMs);
 }
 
 function renderToast(): void {
@@ -312,7 +313,7 @@ function renderSidebar(): string {
       <div class="title-block">
         <div class="title-row">
           <span class="app-title">${escapeHtml(t.appName)}</span>
-          <span class="version-pill">v0.1.0</span>
+          <span class="version-pill">v${escapeHtml(appVersion)}</span>
         </div>
         <div class="subtitle">${escapeHtml(t.subtitle(settings.accounts.length, warmIds.length))}</div>
       </div>
@@ -481,7 +482,6 @@ function renderSettingsPage(): string {
           <button type="button" class="btn-secondary" data-action="export-backup">${escapeHtml(t.settingsExport)}</button>
           <button type="button" class="btn-primary" data-action="import-backup">${escapeHtml(t.settingsImport)}</button>
         </div>
-        <input id="backup-file-input" type="file" accept=".json,application/json,text/plain" class="hidden" />
       </div>
 
       <div class="privacy-card">
@@ -711,22 +711,6 @@ function bindEvents(): void {
     settingsUrlEl.addEventListener("input", () => {
       settingsUrlInput = settingsUrlEl.value;
       settingsUrlError = null;
-    });
-  }
-
-  const fileInput = document.getElementById("backup-file-input") as HTMLInputElement | null;
-  if (fileInput) {
-    fileInput.addEventListener("change", () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
-      void file.text().then(async (rawJson) => {
-        try {
-          const preview = await invoke<BackupPreview>("preview_backup_json", { rawJson });
-          await setModal({ kind: "importConfirm", rawJson, preview });
-        } catch (err) {
-          showToast(t.msgBackupInvalid(String(err)));
-        }
-      });
     });
   }
 
@@ -961,20 +945,10 @@ function bindEvents(): void {
             });
           break;
         case "export-backup":
-          void invoke<string>("export_backup_json").then((payload) => {
-            const blob = new Blob([payload], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-            a.href = url;
-            a.download = `multi-account-settings-${date}.json`;
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast(t.msgExported);
-          });
+          void handleExportBackup();
           break;
         case "import-backup":
-          (document.getElementById("backup-file-input") as HTMLInputElement | null)?.click();
+          void handleImportBackup();
           break;
         case "close-modal":
         case "close-modal-backdrop":
@@ -1082,6 +1056,43 @@ window.addEventListener("resize", () => {
 void listen("downloads-updated", () => {
   void refreshState();
 });
+
+async function handleExportBackup(): Promise<void> {
+  const t = getStrings(snapshot.settings.language);
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  try {
+    const destPath = await save({
+      defaultPath: `multi-account-settings-${date}.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!destPath) return;
+    const contents = await invoke<string>("export_backup_json");
+    const savedPath = await invoke<string>("write_backup_file", {
+      path: destPath,
+      contents,
+    });
+    showToast(t.msgExported(savedPath), 4500);
+  } catch (err) {
+    showToast(t.msgExportFailed(String(err)));
+  }
+}
+
+async function handleImportBackup(): Promise<void> {
+  const t = getStrings(snapshot.settings.language);
+  try {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!selected || typeof selected !== "string") return;
+    const rawJson = await invoke<string>("read_backup_file", { path: selected });
+    const preview = await invoke<BackupPreview>("preview_backup_json", { rawJson });
+    await setModal({ kind: "importConfirm", rawJson, preview });
+  } catch (err) {
+    showToast(t.msgBackupInvalid(String(err)));
+  }
+}
 
 async function handleCheckForUpdates(): Promise<void> {
   if (isCheckingUpdate) return;

@@ -85,7 +85,8 @@ export interface Strings {
   msgUrlAdded: string;
   msgDefaultUrlSet: string;
   msgUrlRemoved: string;
-  msgExported: string;
+  msgExported: (path: string) => string;
+  msgExportFailed: (err: string) => string;
   msgImported: (accounts: number, urls: number) => string;
   msgReused: string;
   msgCreated: string;
@@ -206,7 +207,8 @@ const ZH_HANT: Strings = {
   msgUrlAdded: "已加入常用網址",
   msgDefaultUrlSet: "已設為預設起始網址",
   msgUrlRemoved: "已移除常用網址",
-  msgExported: "已匯出設定檔",
+  msgExported: (path) => `已匯出至：${path}`,
+  msgExportFailed: (err) => `匯出失敗：${err}`,
   msgImported: (accounts, urls) => `已匯入 ${accounts} 個帳號與 ${urls} 個常用網址`,
   msgReused: "免重載秒切",
   msgCreated: "已建立槽位",
@@ -327,7 +329,8 @@ const EN: Strings = {
   msgUrlAdded: "Saved URL added",
   msgDefaultUrlSet: "Default start URL updated",
   msgUrlRemoved: "Saved URL removed",
-  msgExported: "Backup exported",
+  msgExported: (path) => `Exported to: ${path}`,
+  msgExportFailed: (err) => `Export failed: ${err}`,
   msgImported: (accounts, urls) => `Imported ${accounts} accounts and ${urls} saved URLs`,
   msgReused: "Instant switch",
   msgCreated: "Slot created",
