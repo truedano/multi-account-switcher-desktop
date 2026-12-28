@@ -330,12 +330,37 @@ textarea {
 }
 
 .account-card.dragging {
-  opacity: 0.45;
+  z-index: 20;
+  opacity: 0.94;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.2);
+  border-color: var(--primary);
+  cursor: grabbing;
+  transition: none;
 }
 
-.account-card.drag-over {
-  border-color: var(--primary);
-  border-style: dashed;
+.account-card.drag-over-top::before,
+.account-card.drag-over-bottom::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.account-card.drag-over-top::before {
+  top: -5px;
+}
+
+.account-card.drag-over-bottom::after {
+  bottom: -5px;
+}
+
+body.is-dragging,
+body.is-dragging * {
+  user-select: none;
+  cursor: grabbing !important;
 }
 
 .avatar-wrap {

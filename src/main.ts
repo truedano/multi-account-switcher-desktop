@@ -84,8 +84,8 @@ let modal: ModalState = { kind: "none" };
 let modalError: string | null = null;
 let settingsUrlInput = "";
 let settingsUrlError: string | null = null;
-let openMenu: { accountId: string; x: number; y: number } | null = null;
-let draggingId: string | null = null;
+let openMenu: { accountId: string; top: number; right: number } | null = null;
+let suppressClickAfterDrag = false;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
 
@@ -274,7 +274,7 @@ function renderSidebar(): string {
         const subtitle = acc.group && !selectedGroup ? `${acc.group} · ${urlPart}` : urlPart;
         const initial = acc.displayName.trim().slice(0, 1) || "#";
         const color = accountBadgeColor(acc.id);
-        listHtml += `<div class="account-card ${isActive ? "active" : ""}" data-account-id="${escapeHtml(acc.id)}" draggable="${canDrag ? "true" : "false"}">
+        listHtml += `<div class="account-card ${isActive ? "active" : ""}" data-account-id="${escapeHtml(acc.id)}" data-draggable="${canDrag ? "true" : "false"}">
           <div class="avatar-wrap">
             <div class="avatar-circle" style="background:${color}">${escapeHtml(initial)}</div>
             ${isWarm ? `<span class="warm-dot" title="${escapeHtml(t.warmBadge)}"></span>` : ""}
@@ -570,9 +570,11 @@ function renderModal(): string {
 function renderContextMenu(): string {
   if (!openMenu) return "";
   const t = getStrings(snapshot.settings.language);
-  const top = Math.min(openMenu.y, window.innerHeight - 130);
-  const left = Math.min(openMenu.x, window.innerWidth - 180);
-  return `<div class="account-menu" style="top:${top}px; left:${left}px;" data-menu-panel="true">
+  const top = Math.max(8, Math.min(openMenu.top, window.innerHeight - 138));
+  const sidebarEl = document.querySelector(".sidebar") as HTMLElement | null;
+  const sidebarWidth = sidebarEl ? sidebarEl.getBoundingClientRect().right : 292;
+  const rightOffset = Math.max(8, sidebarWidth - openMenu.right);
+  return `<div class="account-menu" style="top:${top}px; right:${Math.max(8, window.innerWidth - sidebarWidth + rightOffset)}px;" data-menu-panel="true">
     <button type="button" class="menu-item" data-menu-action="edit" data-account-id="${escapeHtml(openMenu.accountId)}">${escapeHtml(t.editAccount)}</button>
     <button type="button" class="menu-item" data-menu-action="clear" data-account-id="${escapeHtml(openMenu.accountId)}">${escapeHtml(t.clearAccount)}</button>
     <button type="button" class="menu-item danger" data-menu-action="delete" data-account-id="${escapeHtml(openMenu.accountId)}">${escapeHtml(t.deleteAccount)}</button>
@@ -654,37 +656,90 @@ function bindEvents(): void {
     const id = card.dataset.accountId!;
     card.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).closest("[data-menu-btn]")) return;
+      if (suppressClickAfterDrag) {
+        suppressClickAfterDrag = false;
+        return;
+      }
       void handleSwitchAccount(id);
     });
-    card.addEventListener("dragstart", () => {
-      draggingId = id;
-      card.classList.add("dragging");
-    });
-    card.addEventListener("dragend", () => {
-      draggingId = null;
-      appEl.querySelectorAll(".account-card").forEach((c) => {
-        c.classList.remove("dragging", "drag-over");
-      });
-    });
-    card.addEventListener("dragover", (e) => {
-      if (!draggingId || draggingId === id) return;
-      e.preventDefault();
-      card.classList.add("drag-over");
-    });
-    card.addEventListener("dragleave", () => {
-      card.classList.remove("drag-over");
-    });
-    card.addEventListener("drop", (e) => {
-      e.preventDefault();
-      card.classList.remove("drag-over");
-      if (!draggingId || draggingId === id) return;
-      const ids = snapshot.settings.accounts.map((a) => a.id);
-      const from = ids.indexOf(draggingId);
-      const to = ids.indexOf(id);
-      if (from < 0 || to < 0) return;
-      const [moved] = ids.splice(from, 1);
-      ids.splice(to, 0, moved);
-      void invoke<AppSnapshot>("reorder_accounts", { orderedIds: ids }).then(applySnapshot);
+
+    if (card.dataset.draggable !== "true") return;
+
+    card.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || (e.target as HTMLElement).closest("[data-menu-btn]")) return;
+      const startY = e.clientY;
+      let started = false;
+      let targetId: string | null = null;
+      let insertAfter = false;
+
+      const clearIndicators = () => {
+        appEl.querySelectorAll(".account-card").forEach((c) => {
+          c.classList.remove("drag-over-top", "drag-over-bottom");
+        });
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        const dy = ev.clientY - startY;
+        if (!started) {
+          if (Math.abs(dy) < 6) return;
+          started = true;
+          card.classList.add("dragging");
+          document.body.classList.add("is-dragging");
+          try {
+            card.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore capture errors
+          }
+        }
+        ev.preventDefault();
+        card.style.transform = `translateY(${dy}px) scale(1.02)`;
+
+        clearIndicators();
+        targetId = null;
+        const others = Array.from(
+          appEl.querySelectorAll<HTMLElement>("[data-account-id].account-card")
+        ).filter((el) => el !== card);
+        for (const other of others) {
+          const rect = other.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            targetId = other.dataset.accountId ?? null;
+            insertAfter = ev.clientY > rect.top + rect.height / 2;
+            other.classList.add(insertAfter ? "drag-over-bottom" : "drag-over-top");
+            break;
+          }
+        }
+      };
+
+      const onFinish = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onFinish);
+        window.removeEventListener("pointercancel", onFinish);
+        clearIndicators();
+        card.classList.remove("dragging");
+        card.style.transform = "";
+        document.body.classList.remove("is-dragging");
+
+        if (!started) return;
+        suppressClickAfterDrag = true;
+        window.setTimeout(() => {
+          suppressClickAfterDrag = false;
+        }, 0);
+
+        if (!targetId || targetId === id) return;
+        const ids = snapshot.settings.accounts.map((a) => a.id);
+        const from = ids.indexOf(id);
+        const targetIndex = ids.indexOf(targetId);
+        if (from < 0 || targetIndex < 0) return;
+        const [moved] = ids.splice(from, 1);
+        const adjustedTarget = ids.indexOf(targetId);
+        const dest = insertAfter ? adjustedTarget + 1 : adjustedTarget;
+        ids.splice(dest, 0, moved);
+        void invoke<AppSnapshot>("reorder_accounts", { orderedIds: ids }).then(applySnapshot);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onFinish);
+      window.addEventListener("pointercancel", onFinish);
     });
   });
 
@@ -693,7 +748,7 @@ function bindEvents(): void {
       e.stopPropagation();
       const rect = btn.getBoundingClientRect();
       const id = btn.dataset.menuBtn!;
-      openMenu = openMenu?.accountId === id ? null : { accountId: id, x: rect.left, y: rect.bottom + 4 };
+      openMenu = openMenu?.accountId === id ? null : { accountId: id, top: rect.bottom + 4, right: rect.right };
       render();
     });
   });
