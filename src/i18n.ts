@@ -35,8 +35,6 @@ export interface Strings {
   toolbarBack: string;
   toolbarHome: string;
   toolbarReload: string;
-  uaDesktop: string;
-  uaMobile: string;
   dialogNameLabel: string;
   dialogNamePlaceholder: (n: number) => string;
   dialogGroupLabel: string;
@@ -116,7 +114,7 @@ const ZH_HANT: Strings = {
   warmBadge: "秒切",
   urlNotSet: "尚未設定起始網址",
   missingUrlTitle: "尚未設定全域起始網址",
-  missingUrlBody: "點此或下方「設定」輸入要登入的服務網址，即可開始使用。",
+  missingUrlBody: "點此或右上角「設定」輸入要登入的服務網址，即可開始使用。",
   groupingFlat: "平鋪",
   groupingByGroup: "按性質",
   groupingByService: "按網站",
@@ -124,14 +122,12 @@ const ZH_HANT: Strings = {
   ungrouped: "未分類",
   noUrl: "未設定網址",
   emptyAccountsTitle: "尚無帳號",
-  emptyAccountsBody: "點擊下方「新增帳號」建立第一個獨立 Profile 槽位。",
+  emptyAccountsBody: "點擊右下角「＋」建立第一個獨立 Profile 槽位。",
   selectAccountHint: "請從左側選擇帳號",
   selectAccountSub: "每個帳號使用獨立 WebView Profile（Cookie、localStorage、快取互不干擾），切換免重載。",
   toolbarBack: "上一頁",
   toolbarHome: "回起始頁",
   toolbarReload: "重新整理",
-  uaDesktop: "電腦版",
-  uaMobile: "手機版",
   dialogNameLabel: "帳號名稱",
   dialogNamePlaceholder: (n) => `留空預設為 Account ${n}`,
   dialogGroupLabel: "分群（選填）",
@@ -228,14 +224,12 @@ const EN: Strings = {
   ungrouped: "Ungrouped",
   noUrl: "No URL",
   emptyAccountsTitle: "No accounts yet",
-  emptyAccountsBody: "Click \"Add account\" below to create your first isolated profile slot.",
+  emptyAccountsBody: "Click \"+\" in the bottom-right corner to create your first isolated profile slot.",
   selectAccountHint: "Select an account on the left",
   selectAccountSub: "Each account uses an isolated WebView profile (cookies, localStorage, and cache stay separate).",
   toolbarBack: "Back",
   toolbarHome: "Home",
   toolbarReload: "Reload",
-  uaDesktop: "Desktop",
-  uaMobile: "Mobile",
   dialogNameLabel: "Account name",
   dialogNamePlaceholder: (n) => `Leave blank for Account ${n}`,
   dialogGroupLabel: "Group (optional)",

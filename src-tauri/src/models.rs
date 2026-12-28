@@ -10,8 +10,6 @@ pub struct Account {
     pub sort_order: usize,
     pub group: Option<String>,
     pub note: Option<String>,
-    #[serde(default)]
-    pub desktop_ua: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

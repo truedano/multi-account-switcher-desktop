@@ -6,7 +6,6 @@ export interface Account {
   sortOrder: number;
   group: string | null;
   note: string | null;
-  desktopUa: boolean;
 }
 
 export type AccountGroupingMode = "NONE" | "BY_GROUP" | "BY_SERVICE";

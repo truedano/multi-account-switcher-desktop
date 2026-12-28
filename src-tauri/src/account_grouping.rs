@@ -175,7 +175,6 @@ mod tests {
             sort_order: 0,
             group: group.map(|s| s.to_string()),
             note: note.map(|s| s.to_string()),
-            desktop_ua: false,
         }
     }
 

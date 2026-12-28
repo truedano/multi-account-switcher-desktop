@@ -59,7 +59,6 @@ mod tests {
                 sort_order: 0,
                 group: Some("Work".to_string()),
                 note: None,
-                desktop_ua: false,
             }],
             max_cached_web_views: 4,
             language: crate::models::LanguagePreference::ZhHant,

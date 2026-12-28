@@ -123,7 +123,28 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+let lastBoundsKey = "";
+
+async function syncContentBounds(): Promise<void> {
+  const stage = document.querySelector(".content-stage") as HTMLElement | null;
+  if (!stage || window.innerWidth <= 0 || window.innerHeight <= 0) return;
+  const rect = stage.getBoundingClientRect();
+  const left = rect.left / window.innerWidth;
+  const top = rect.top / window.innerHeight;
+  const width = rect.width / window.innerWidth;
+  const height = rect.height / window.innerHeight;
+  const key = `${left.toFixed(5)}:${top.toFixed(5)}:${width.toFixed(5)}:${height.toFixed(5)}`;
+  if (key === lastBoundsKey) return;
+  lastBoundsKey = key;
+  try {
+    await invoke("sync_content_bounds", { left, top, width, height });
+  } catch {
+    // ignore before init
+  }
+}
+
 async function syncWebviewVisibility(): Promise<void> {
+  await syncContentBounds();
   const shouldShow = pageView === "browser" && modal.kind === "none" && snapshot.activeId !== null;
   try {
     await invoke("set_content_visible", { visible: shouldShow });
@@ -148,6 +169,7 @@ async function handleSwitchAccount(accountId: string): Promise<void> {
   pageView = "browser";
   modal = { kind: "none" };
   try {
+    await syncContentBounds();
     const next = await invoke<AppSnapshot>("switch_account", { accountId });
     applySnapshot(next);
     showToast(next.reused ? t.msgReused : t.msgCreated);
@@ -274,9 +296,6 @@ function renderSidebar(): string {
     }
   }
 
-  const activeDownloads = snapshot.downloads.filter((d) => d.status === "IN_PROGRESS").length;
-  const dlLabel = activeDownloads > 0 ? `${t.downloads} (${activeDownloads})` : t.downloads;
-
   return `<aside class="sidebar">
     <div class="sidebar-header">
       <div class="title-block">
@@ -297,13 +316,7 @@ function renderSidebar(): string {
     </div>
     ${groupChips}
     <div class="account-scroll" id="account-scroll">${listHtml}</div>
-    <div class="sidebar-footer">
-      <button type="button" class="btn-primary" data-action="open-add">＋ ${escapeHtml(t.addAccount)}</button>
-      <div class="footer-nav-row">
-        <button type="button" class="btn-secondary" data-action="go-downloads">↓ ${escapeHtml(dlLabel)}</button>
-        <button type="button" class="btn-secondary" data-action="go-settings">⚙ ${escapeHtml(t.settings)}</button>
-      </div>
-    </div>
+    <button type="button" class="sidebar-fab" data-action="open-add" title="${escapeHtml(t.addAccount)}" aria-label="${escapeHtml(t.addAccount)}">＋</button>
   </aside>`;
 }
 
@@ -321,16 +334,17 @@ function renderToolbar(): string {
     activeAccount && pageView === "browser"
       ? `<button type="button" class="icon-btn" data-action="nav-back" title="${escapeHtml(t.toolbarBack)}">←</button>
          <button type="button" class="icon-btn" data-action="nav-home" title="${escapeHtml(t.toolbarHome)}">⌂</button>
-         <button type="button" class="icon-btn" data-action="nav-reload" title="${escapeHtml(t.toolbarReload)}">↻</button>
-         <button type="button" class="ua-pill ${activeAccount.desktopUa ? "desktop" : ""}" data-action="toggle-ua">${escapeHtml(activeAccount.desktopUa ? t.uaDesktop : t.uaMobile)}</button>`
+         <button type="button" class="icon-btn" data-action="nav-reload" title="${escapeHtml(t.toolbarReload)}">↻</button>`
       : "";
+
+const SETTINGS_ICON_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7.02 7.02 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.47.47 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg>`;
 
   return `<header class="toolbar">
     <div class="toolbar-left">${left}</div>
     <div class="toolbar-right">
       ${navButtons}
       <button type="button" class="icon-btn ${pageView === "downloads" ? "active" : ""}" data-action="go-downloads" title="${escapeHtml(t.downloads)}">${activeDownloads > 0 ? activeDownloads : "↓"}</button>
-      <button type="button" class="icon-btn ${pageView === "settings" ? "active" : ""}" data-action="go-settings" title="${escapeHtml(t.settings)}">⚙</button>
+      <button type="button" class="icon-btn ${pageView === "settings" ? "active" : ""}" data-action="go-settings" title="${escapeHtml(t.settings)}" aria-label="${escapeHtml(t.settings)}">${SETTINGS_ICON_SVG}</button>
     </div>
   </header>`;
 }
@@ -590,6 +604,9 @@ function render(): void {
   `;
   bindEvents();
   renderToast();
+  requestAnimationFrame(() => {
+    void syncContentBounds();
+  });
 }
 
 function bindEvents(): void {
@@ -791,11 +808,6 @@ function bindEvents(): void {
         case "nav-reload":
           void invoke("nav_reload");
           break;
-        case "toggle-ua":
-          if (snapshot.activeId) {
-            void invoke<AppSnapshot>("toggle_account_ua", { accountId: snapshot.activeId }).then(applySnapshot);
-          }
-          break;
         case "open-downloads-folder":
           void invoke("open_downloads_folder").catch((err) => showToast(String(err)));
           break;
@@ -918,6 +930,11 @@ document.addEventListener("click", (e) => {
     openMenu = null;
     render();
   }
+});
+
+window.addEventListener("resize", () => {
+  lastBoundsKey = "";
+  void syncContentBounds();
 });
 
 void listen("downloads-updated", () => {

@@ -17,8 +17,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::webview::DownloadEvent;
 use tauri::{
-    webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
-    LogicalSize, Manager, WebviewUrl, WindowEvent,
+    webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, Manager,
+    PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WindowEvent,
 };
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -30,12 +30,6 @@ const INITIAL_HEIGHT: f64 = 840.0;
 const MIN_WIDTH: f64 = 960.0;
 const MIN_HEIGHT: f64 = 640.0;
 
-const MOBILE_USER_AGENT: &str =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-
-const DESKTOP_USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
 struct AppState {
     data_dir: PathBuf,
     settings: Mutex<AppSettings>,
@@ -43,6 +37,15 @@ struct AppState {
     pool: Mutex<LruPool<String>>,
     active_id: Mutex<Option<String>>,
     content_visible: Mutex<bool>,
+    content_ratios: Mutex<Option<ContentRatios>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ContentRatios {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,35 +112,73 @@ pub fn derive_store_identifier(account_id: &str) -> [u8; 16] {
     bytes
 }
 
-fn content_rect_for_window(
-    window: &tauri::Window,
-) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let physical = window.inner_size().map_err(|e| e.to_string())?;
-    let logical: LogicalSize<f64> = physical.to_logical(scale);
-    let width = (logical.width - SIDEBAR_WIDTH).max(1.0);
-    let height = (logical.height - TOOLBAR_HEIGHT).max(1.0);
-    Ok((
-        LogicalPosition::new(SIDEBAR_WIDTH, TOOLBAR_HEIGHT),
-        LogicalSize::new(width, height),
-    ))
+pub fn compute_content_rect(
+    scale: f64,
+    physical_w: u32,
+    physical_h: u32,
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let sidebar_px = (SIDEBAR_WIDTH * scale).round() as i32;
+    let toolbar_px = (TOOLBAR_HEIGHT * scale).round() as i32;
+    let width_px = (physical_w as i32 - sidebar_px).max(1) as u32;
+    let height_px = (physical_h as i32 - toolbar_px).max(1) as u32;
+    (
+        PhysicalPosition::new(sidebar_px, toolbar_px),
+        PhysicalSize::new(width_px, height_px),
+    )
 }
 
-fn layout_child_webviews(window: &tauri::Window, scale: f64, width: f64, height: f64) {
-    let logical_w = (width / scale).max(1.0);
-    let logical_h = (height / scale).max(1.0);
+pub fn compute_content_rect_from_ratios(
+    ratios: ContentRatios,
+    physical_w: u32,
+    physical_h: u32,
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let x = (ratios.left.clamp(0.0, 0.99) * physical_w as f64).round() as i32;
+    let y = (ratios.top.clamp(0.0, 0.99) * physical_h as f64).round() as i32;
+    let w = ((ratios.width.clamp(0.0, 1.0) * physical_w as f64).round() as u32)
+        .min(physical_w.saturating_sub(x as u32))
+        .max(1);
+    let h = ((ratios.height.clamp(0.0, 1.0) * physical_h as f64).round() as u32)
+        .min(physical_h.saturating_sub(y as u32))
+        .max(1);
+    (PhysicalPosition::new(x, y), PhysicalSize::new(w, h))
+}
 
+fn content_rect_for_window(
+    window: &tauri::Window,
+    ratios: Option<ContentRatios>,
+) -> Result<(PhysicalPosition<i32>, PhysicalSize<u32>), String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let physical = window.inner_size().map_err(|e| e.to_string())?;
+    if let Some(r) = ratios {
+        return Ok(compute_content_rect_from_ratios(r, physical.width, physical.height));
+    }
+    Ok(compute_content_rect(scale, physical.width, physical.height))
+}
+
+fn layout_child_webviews(
+    window: &tauri::Window,
+    scale: f64,
+    width: u32,
+    height: u32,
+    ratios: Option<ContentRatios>,
+) {
     if let Some(shell) = window.get_webview(SHELL_WEBVIEW_LABEL) {
-        let _ = shell.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = shell.set_size(LogicalSize::new(logical_w, logical_h));
+        let _ = shell.set_bounds(Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: PhysicalSize::new(width.max(1), height.max(1)).into(),
+        });
     }
 
-    let content_w = (logical_w - SIDEBAR_WIDTH).max(1.0);
-    let content_h = (logical_h - TOOLBAR_HEIGHT).max(1.0);
+    let (pos, size) = match ratios {
+        Some(r) => compute_content_rect_from_ratios(r, width, height),
+        None => compute_content_rect(scale, width, height),
+    };
     for wv in window.webviews() {
         if wv.label().starts_with("slot-") {
-            let _ = wv.set_position(LogicalPosition::new(SIDEBAR_WIDTH, TOOLBAR_HEIGHT));
-            let _ = wv.set_size(LogicalSize::new(content_w, content_h));
+            let _ = wv.set_bounds(Rect {
+                position: pos.into(),
+                size: size.into(),
+            });
         }
     }
 }
@@ -215,21 +256,20 @@ fn create_account_webview(
 ) -> Result<tauri::Webview, String> {
     let safe_id = sanitize_slot_id(&account.id);
     let label = slot_webview_label(&safe_id);
-    let (pos, size) = content_rect_for_window(window)?;
+    let ratios = app
+        .state::<AppState>()
+        .content_ratios
+        .lock()
+        .ok()
+        .and_then(|g| *g);
+    let (pos, size) = content_rect_for_window(window, ratios)?;
 
     let parsed_url: tauri::Url = target_url
         .parse()
         .map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
 
-    let ua = if account.desktop_ua {
-        DESKTOP_USER_AGENT
-    } else {
-        MOBILE_USER_AGENT
-    };
-
     let app_for_dl = app.clone();
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
-        .user_agent(ua)
         .on_download(move |_wv, event| {
             let state = app_for_dl.state::<AppState>();
             match event {
@@ -380,7 +420,6 @@ fn add_account(
             sort_order: settings.accounts.len(),
             group: clean_group,
             note: clean_note,
-            desktop_ua: false,
         };
         settings.accounts.push(account);
         settings.accounts = account_orderer::normalize(&settings.accounts);
@@ -633,11 +672,14 @@ async fn switch_account(
         .ok_or_else(|| "Main window not found".to_string())?;
 
     hide_all_slot_webviews(&window);
-    let (pos, size) = content_rect_for_window(&window)?;
+    let ratios = state.content_ratios.lock().ok().and_then(|g| *g);
+    let (pos, size) = content_rect_for_window(&window, ratios)?;
 
     let reused = if let Some(existing) = window.get_webview(&label) {
-        let _ = existing.set_position(pos);
-        let _ = existing.set_size(size);
+        let _ = existing.set_bounds(Rect {
+            position: pos.into(),
+            size: size.into(),
+        });
         existing.show().map_err(|e| e.to_string())?;
         let _ = existing.set_focus();
         true
@@ -685,10 +727,50 @@ fn set_content_visible(
     if let Some(id) = active_id {
         let label = slot_webview_label(&id);
         if let Some(wv) = window.get_webview(&label) {
-            let (pos, size) = content_rect_for_window(&window)?;
-            let _ = wv.set_position(pos);
-            let _ = wv.set_size(size);
+            let ratios = state.content_ratios.lock().ok().and_then(|g| *g);
+            let (pos, size) = content_rect_for_window(&window, ratios)?;
+            let _ = wv.set_bounds(Rect {
+                position: pos.into(),
+                size: size.into(),
+            });
             let _ = wv.show();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn sync_content_bounds(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let ratios = ContentRatios {
+        left,
+        top,
+        width,
+        height,
+    };
+    *state
+        .content_ratios
+        .lock()
+        .map_err(|_| "content_ratios lock poisoned")? = Some(ratios);
+
+    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
+        if let (Ok(scale), Ok(physical)) = (window.scale_factor(), window.inner_size()) {
+            let (pos, size) = compute_content_rect_from_ratios(ratios, physical.width, physical.height);
+            for wv in window.webviews() {
+                if wv.label().starts_with("slot-") {
+                    let _ = wv.set_bounds(Rect {
+                        position: pos.into(),
+                        size: size.into(),
+                    });
+                }
+            }
+            let _ = scale;
         }
     }
     Ok(())
@@ -738,53 +820,6 @@ fn nav_home(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), Str
         }
     }
     Ok(())
-}
-
-#[tauri::command]
-async fn toggle_account_ua(
-    app: AppHandle,
-    state: tauri::State<'_, AppState>,
-    account_id: String,
-) -> Result<AppSnapshot, String> {
-    let (updated_account, global_url) = {
-        let mut settings = state.settings.lock().map_err(|_| "settings lock poisoned")?;
-        let Some(acc) = settings.accounts.iter_mut().find(|a| a.id == account_id) else {
-            return Err("Account not found".to_string());
-        };
-        acc.desktop_ua = !acc.desktop_ua;
-        let cloned = acc.clone();
-        let global = settings.global_start_url.clone();
-        store::save_settings(&state.data_dir, &settings)?;
-        (cloned, global)
-    };
-
-    // Recreate the WebView so the new User-Agent applies immediately.
-    if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
-        let safe_id = sanitize_slot_id(&updated_account.id);
-        let label = slot_webview_label(&safe_id);
-        let current_url = window
-            .get_webview(&label)
-            .and_then(|wv| wv.url().ok())
-            .map(|u| u.to_string())
-            .filter(|s| url_policy::is_persistable_last_url(Some(s)))
-            .or_else(|| effective_url_for(&updated_account, global_url.as_deref()));
-
-        close_slot_webview(&window, &updated_account.id);
-        if let Some(url) = current_url {
-            let is_active = state
-                .active_id
-                .lock()
-                .map(|g| g.as_deref() == Some(updated_account.id.as_str()))
-                .unwrap_or(false);
-            let is_visible = state.content_visible.lock().map(|g| *g).unwrap_or(false);
-            let wv = create_account_webview(&app, &window, &updated_account, &url)?;
-            if !(is_active && is_visible) {
-                let _ = wv.hide();
-            }
-        }
-    }
-
-    Ok(snapshot_from_state(&state, false, Vec::new()))
 }
 
 #[tauri::command]
@@ -870,6 +905,7 @@ pub fn run() {
                 pool: Mutex::new(pool),
                 active_id: Mutex::new(None),
                 content_visible: Mutex::new(false),
+                content_ratios: Mutex::new(None),
             });
 
             let window = WindowBuilder::new(app, MAIN_WINDOW_LABEL)
@@ -880,24 +916,56 @@ pub fn run() {
 
             let shell_builder =
                 WebviewBuilder::new(SHELL_WEBVIEW_LABEL, WebviewUrl::App("index.html".into()));
+            let initial_physical = window
+                .inner_size()
+                .unwrap_or(PhysicalSize::new(INITIAL_WIDTH as u32, INITIAL_HEIGHT as u32));
             window.add_child(
                 shell_builder,
-                LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(INITIAL_WIDTH, INITIAL_HEIGHT),
+                PhysicalPosition::new(0, 0),
+                initial_physical,
             )?;
 
             let win_for_resize = window.clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::Resized(new_size) = event {
+            window.on_window_event(move |event| match event {
+                WindowEvent::Resized(new_size) => {
                     if let Ok(scale) = win_for_resize.scale_factor() {
+                        let ratios = win_for_resize
+                            .app_handle()
+                            .state::<AppState>()
+                            .content_ratios
+                            .lock()
+                            .ok()
+                            .and_then(|g| *g);
                         layout_child_webviews(
                             &win_for_resize,
                             scale,
-                            new_size.width as f64,
-                            new_size.height as f64,
+                            new_size.width,
+                            new_size.height,
+                            ratios,
                         );
                     }
                 }
+                WindowEvent::ScaleFactorChanged {
+                    scale_factor,
+                    new_inner_size,
+                    ..
+                } => {
+                    let ratios = win_for_resize
+                        .app_handle()
+                        .state::<AppState>()
+                        .content_ratios
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g);
+                    layout_child_webviews(
+                        &win_for_resize,
+                        *scale_factor,
+                        new_inner_size.width,
+                        new_inner_size.height,
+                        ratios,
+                    );
+                }
+                _ => {}
             });
 
             Ok(())
@@ -916,10 +984,10 @@ pub fn run() {
             set_language,
             switch_account,
             set_content_visible,
+            sync_content_bounds,
             nav_back,
             nav_reload,
             nav_home,
-            toggle_account_ua,
             clear_finished_downloads,
             open_downloads_folder,
             export_backup_json,
@@ -951,5 +1019,34 @@ mod tests {
         assert_ne!(a1, b);
         assert_eq!(a1[6] >> 4, 4);
         assert_eq!(a1[8] >> 6, 2);
+    }
+
+    #[test]
+    fn compute_content_rect_scales_sidebar_and_toolbar_for_dpi() {
+        let (pos_100, size_100) = compute_content_rect(1.0, 1320, 840);
+        assert_eq!((pos_100.x, pos_100.y), (292, 52));
+        assert_eq!((size_100.width, size_100.height), (1028, 788));
+
+        let (pos_125, size_125) = compute_content_rect(1.25, 1650, 1050);
+        assert_eq!((pos_125.x, pos_125.y), (365, 65));
+        assert_eq!((size_125.width, size_125.height), (1285, 985));
+
+        let (pos_150, size_150) = compute_content_rect(1.5, 1980, 1260);
+        assert_eq!((pos_150.x, pos_150.y), (438, 78));
+        assert_eq!((size_150.width, size_150.height), (1542, 1182));
+    }
+
+    #[test]
+    fn compute_content_rect_from_ratios_matches_rendered_shell_edges() {
+        // Matches real screenshot: sidebar right edge at 379 / 1916, toolbar bottom at 67 / 1029
+        let ratios = ContentRatios {
+            left: 379.0 / 1916.0,
+            top: 67.0 / 1029.0,
+            width: (1916.0 - 379.0) / 1916.0,
+            height: (1029.0 - 67.0) / 1029.0,
+        };
+        let (pos, size) = compute_content_rect_from_ratios(ratios, 1916, 1029);
+        assert_eq!((pos.x, pos.y), (379, 67));
+        assert_eq!((size.width, size.height), (1537, 962));
     }
 }

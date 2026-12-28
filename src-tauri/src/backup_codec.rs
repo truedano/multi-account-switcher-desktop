@@ -175,7 +175,6 @@ pub fn to_accounts(entries: &[BackupAccountEntry]) -> Vec<Account> {
             sort_order: index,
             group: entry.group.clone(),
             note: entry.note.clone(),
-            desktop_ua: false,
         })
         .collect()
 }
@@ -201,7 +200,6 @@ mod tests {
                     sort_order: 1,
                     group: Some("Work".to_string()),
                     note: Some("主工作信箱".to_string()),
-                    desktop_ua: true,
                 },
                 Account {
                     id: "acc_01".to_string(),
@@ -211,7 +209,6 @@ mod tests {
                     sort_order: 0,
                     group: None,
                     note: None,
-                    desktop_ua: false,
                 },
             ],
             ..AppSettings::default()

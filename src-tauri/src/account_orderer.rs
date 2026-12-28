@@ -64,7 +64,6 @@ mod tests {
             sort_order,
             group: None,
             note: None,
-            desktop_ua: false,
         }
     }
 
