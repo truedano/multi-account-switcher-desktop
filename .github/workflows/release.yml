@@ -1,0 +1,119 @@
+name: Build & Release Desktop (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: --bundles nsis
+            target_kind: windows
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+            target_kind: macos
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target_kind == 'macos' && 'aarch64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Generate Release Notes from Git Log
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          CURRENT_TAG="${{ github.ref_name }}"
+          PREV_TAG=$(git describe --tags --abbrev=0 --match "v*" "${CURRENT_TAG}^" 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            NOTES=$(git log --no-merges --pretty=format:"- %s" "${PREV_TAG}..${CURRENT_TAG}")
+            COMPARE_LINE="Full Changelog: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${CURRENT_TAG}"
+          else
+            NOTES=$(git log --no-merges -n 10 --pretty=format:"- %s" "${CURRENT_TAG}")
+            COMPARE_LINE=""
+          fi
+          {
+            echo "$NOTES"
+            if [ -n "$COMPARE_LINE" ]; then
+              echo ""
+              echo "$COMPARE_LINE"
+            fi
+            echo ""
+            echo "---"
+            echo "### Downloads"
+            echo "- **Windows (auto-update supported)**: \`*-setup.exe\` (NSIS per-user installer, no admin required)"
+            echo "- **Windows (portable, manual updates)**: \`*-windows-portable.zip\`"
+            echo "- **macOS 14+ (Apple Silicon, ad-hoc signed)**: \`*.dmg\` (first launch may require System Settings → Privacy & Security → Open Anyway, or \`xattr -cr \"/Applications/Multi-Account Switcher.app\"\`)"
+          } > "${{ github.workspace }}/RELEASE_NOTES.md"
+          cat "${{ github.workspace }}/RELEASE_NOTES.md"
+
+      - name: Build & Publish Tauri Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: Release ${{ github.ref_name }}
+          releaseBodyPath: ${{ startsWith(github.ref, 'refs/tags/') && 'RELEASE_NOTES.md' || '' }}
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Package Windows Portable Zip
+        if: matrix.target_kind == 'windows'
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/multi-account-switcher-desktop.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Release executable not found at $exe"
+            exit 1
+          }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "manual" }
+          $outDir = "dist-portable"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $zipPath = "$outDir/multi-account-switcher-desktop-$tag-windows-portable.zip"
+          Compress-Archive -Path $exe -DestinationPath $zipPath -Force
+          echo "PORTABLE_ZIP=$zipPath" >> $env:GITHUB_ENV
+
+      - name: Upload Windows Portable Zip to Release
+        if: matrix.target_kind == 'windows' && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PORTABLE_ZIP }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

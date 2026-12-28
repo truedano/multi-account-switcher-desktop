@@ -1,6 +1,9 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import {
   accountBadgeColor,
   buildSections,
@@ -57,7 +60,12 @@ type ModalState =
   | { kind: "edit"; account: Account }
   | { kind: "delete"; account: Account }
   | { kind: "clear"; account: Account }
-  | { kind: "importConfirm"; rawJson: string; preview: BackupPreview };
+  | { kind: "importConfirm"; rawJson: string; preview: BackupPreview }
+  | { kind: "updateAvailable"; version: string; body: string }
+  | { kind: "updateDownloading"; percent: number | null }
+  | { kind: "updateReady" }
+  | { kind: "updateUpToDate"; version: string }
+  | { kind: "updateError"; message: string };
 
 let snapshot: AppSnapshot = {
   settings: {
@@ -88,6 +96,9 @@ let openMenu: { accountId: string; top: number; right: number } | null = null;
 let suppressClickAfterDrag = false;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
+let appVersion = "0.1.0";
+let isCheckingUpdate = false;
+let pendingUpdate: Update | null = null;
 
 const appEl = document.getElementById("app") as HTMLElement;
 
@@ -476,7 +487,9 @@ function renderSettingsPage(): string {
       <div class="privacy-card">
         <div style="font-size:13px; font-weight:600;">${escapeHtml(t.settingsPrivacyTitle)}</div>
         <ul>${t.settingsPrivacyBody.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
+        <div class="version-meta">${escapeHtml(t.updateVersionLabel(appVersion))}</div>
       </div>
+      <button type="button" class="btn-secondary" data-action="check-update" ${isCheckingUpdate ? "disabled" : ""}>${escapeHtml(isCheckingUpdate ? t.updateChecking : t.updateCheckButton)}</button>
     </div>
   </div>`;
 }
@@ -550,6 +563,71 @@ function renderModal(): string {
         <div class="modal-actions">
           <button type="button" class="btn-text" data-action="close-modal">${escapeHtml(t.cancel)}</button>
           <button type="button" class="btn-danger" data-action="confirm-clear">${escapeHtml(t.confirmClear)}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (modal.kind === "updateAvailable") {
+    return `<div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-title">${escapeHtml(t.updateAvailableTitle(modal.version))}</div>
+        <div class="form-helper">${escapeHtml(t.updateCurrentVersion(appVersion))}</div>
+        <div style="font-size:12px; font-weight:600;">${escapeHtml(t.updateNotesLabel)}</div>
+        <div class="release-notes-box">${escapeHtml(modal.body || t.updateNotesDefault)}</div>
+        <div class="modal-actions">
+          <button type="button" class="btn-text" data-action="close-modal">${escapeHtml(t.updateLater)}</button>
+          <button type="button" class="btn-primary" data-action="download-update">${escapeHtml(t.updateDownloadNow)}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (modal.kind === "updateDownloading") {
+    const pct = modal.percent;
+    const width = pct !== null ? `${pct}%` : "35%";
+    const label = pct !== null ? `${pct}%` : t.updateDownloadingIndeterminate;
+    return `<div class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-title">${escapeHtml(t.updateDownloadingTitle)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:${width}"></div></div>
+        <div class="form-helper" style="text-align:center;">${escapeHtml(label)}</div>
+      </div>
+    </div>`;
+  }
+
+  if (modal.kind === "updateReady") {
+    return `<div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-title">${escapeHtml(t.updateReadyTitle)}</div>
+        <div class="modal-body">${escapeHtml(t.updateReadyBody)}</div>
+        <div class="modal-actions">
+          <button type="button" class="btn-text" data-action="close-modal">${escapeHtml(t.cancel)}</button>
+          <button type="button" class="btn-primary" data-action="relaunch-update">${escapeHtml(t.updateRestartNow)}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (modal.kind === "updateUpToDate") {
+    return `<div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-title">${escapeHtml(t.updateUpToDateTitle)}</div>
+        <div class="modal-body">${escapeHtml(t.updateUpToDateBody(modal.version))}</div>
+        <div class="modal-actions">
+          <button type="button" class="btn-primary" data-action="close-modal">${escapeHtml(t.updateOk)}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (modal.kind === "updateError") {
+    return `<div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-title">${escapeHtml(t.updateErrorTitle)}</div>
+        <div class="modal-body">${escapeHtml(modal.message)}</div>
+        <div class="modal-actions">
+          <button type="button" class="btn-primary" data-action="close-modal">${escapeHtml(t.updateOk)}</button>
         </div>
       </div>
     </div>`;
@@ -975,6 +1053,15 @@ function bindEvents(): void {
               .catch((err) => showToast(String(err)));
           }
           break;
+        case "check-update":
+          void handleCheckForUpdates();
+          break;
+        case "download-update":
+          void handleDownloadUpdate();
+          break;
+        case "relaunch-update":
+          void relaunch();
+          break;
       }
     });
   });
@@ -995,5 +1082,75 @@ window.addEventListener("resize", () => {
 void listen("downloads-updated", () => {
   void refreshState();
 });
+
+async function handleCheckForUpdates(): Promise<void> {
+  if (isCheckingUpdate) return;
+  const t = getStrings(snapshot.settings.language);
+  isCheckingUpdate = true;
+  render();
+  try {
+    const update = await check();
+    if (update) {
+      pendingUpdate = update;
+      await setModal({
+        kind: "updateAvailable",
+        version: update.version,
+        body: update.body ?? "",
+      });
+    } else {
+      pendingUpdate = null;
+      await setModal({ kind: "updateUpToDate", version: appVersion });
+    }
+  } catch (err) {
+    await setModal({
+      kind: "updateError",
+      message: t.updateCheckFailed(String(err)),
+    });
+  } finally {
+    isCheckingUpdate = false;
+    render();
+  }
+}
+
+async function handleDownloadUpdate(): Promise<void> {
+  if (!pendingUpdate) return;
+  const t = getStrings(snapshot.settings.language);
+  let totalBytes = 0;
+  let downloaded = 0;
+  await setModal({ kind: "updateDownloading", percent: null });
+  try {
+    await pendingUpdate.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        totalBytes = event.data.contentLength ?? 0;
+        downloaded = 0;
+        modal = { kind: "updateDownloading", percent: totalBytes > 0 ? 0 : null };
+        render();
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        const percent =
+          totalBytes > 0 ? Math.min(100, Math.round((downloaded * 100) / totalBytes)) : null;
+        modal = { kind: "updateDownloading", percent };
+        render();
+      } else if (event.event === "Finished") {
+        modal = { kind: "updateReady" };
+        render();
+      }
+    });
+    modal = { kind: "updateReady" };
+    render();
+  } catch (err) {
+    await setModal({
+      kind: "updateError",
+      message: t.updateCheckFailed(String(err)),
+    });
+  }
+}
+
+void getVersion()
+  .then((v) => {
+    appVersion = v;
+    render();
+  })
+  .catch(() => {});
 
 void refreshState();

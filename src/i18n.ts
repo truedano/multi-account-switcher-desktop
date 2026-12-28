@@ -92,6 +92,25 @@ export interface Strings {
   msgMissingUrlForAccount: string;
   msgBackupInvalid: (code: string) => string;
   dragHint: string;
+  updateCheckButton: string;
+  updateChecking: string;
+  updateAvailableTitle: (ver: string) => string;
+  updateCurrentVersion: (ver: string) => string;
+  updateNotesLabel: string;
+  updateNotesDefault: string;
+  updateDownloadNow: string;
+  updateLater: string;
+  updateDownloadingTitle: string;
+  updateDownloadingIndeterminate: string;
+  updateReadyTitle: string;
+  updateReadyBody: string;
+  updateRestartNow: string;
+  updateUpToDateTitle: string;
+  updateUpToDateBody: (ver: string) => string;
+  updateErrorTitle: string;
+  updateCheckFailed: (msg: string) => string;
+  updateOk: string;
+  updateVersionLabel: (ver: string) => string;
 }
 
 const ZH_HANT: Strings = {
@@ -194,6 +213,25 @@ const ZH_HANT: Strings = {
   msgMissingUrlForAccount: "尚未設定此帳號的起始網址，請先至「設定」加入常用網址。",
   msgBackupInvalid: (code) => `備份檔無效：${code}`,
   dragHint: "平鋪檢視下可拖曳卡片調整順序",
+  updateCheckButton: "檢查更新",
+  updateChecking: "檢查中…",
+  updateAvailableTitle: (ver) => `發現新版本 v${ver}`,
+  updateCurrentVersion: (ver) => `當前版本：v${ver}`,
+  updateNotesLabel: "更新內容：",
+  updateNotesDefault: "新版本已發布，建議更新以獲得最新修正與功能。",
+  updateDownloadNow: "立即下載更新",
+  updateLater: "稍後再說",
+  updateDownloadingTitle: "正在下載更新…",
+  updateDownloadingIndeterminate: "下載中…",
+  updateReadyTitle: "下載完成",
+  updateReadyBody: "更新已下載並通過簽章驗證。點擊「立即重啟安裝」套用新版（macOS 若首次更新被 Gatekeeper 提示，請手動放行一次）。",
+  updateRestartNow: "立即重啟安裝",
+  updateUpToDateTitle: "目前已是最新版本",
+  updateUpToDateBody: (ver) => `當前版本 v${ver}，目前沒有可用的更新。`,
+  updateErrorTitle: "提示",
+  updateCheckFailed: (msg) => `檢查更新失敗：${msg}`,
+  updateOk: "好的",
+  updateVersionLabel: (ver) => `版本：v${ver}`,
 };
 
 const EN: Strings = {
@@ -296,6 +334,25 @@ const EN: Strings = {
   msgMissingUrlForAccount: "Start URL is not set. Add a URL in Settings first.",
   msgBackupInvalid: (code) => `Invalid backup: ${code}`,
   dragHint: "Drag cards in Flat view to reorder",
+  updateCheckButton: "Check for updates",
+  updateChecking: "Checking…",
+  updateAvailableTitle: (ver) => `New version v${ver} available`,
+  updateCurrentVersion: (ver) => `Current version: v${ver}`,
+  updateNotesLabel: "Release notes:",
+  updateNotesDefault: "A new version is available with the latest fixes and improvements.",
+  updateDownloadNow: "Download & update",
+  updateLater: "Later",
+  updateDownloadingTitle: "Downloading update…",
+  updateDownloadingIndeterminate: "Downloading…",
+  updateReadyTitle: "Update ready",
+  updateReadyBody: "The update has been downloaded and signature-verified. Restart to install it.",
+  updateRestartNow: "Restart & install",
+  updateUpToDateTitle: "You are up to date",
+  updateUpToDateBody: (ver) => `Current version v${ver}. No updates available.`,
+  updateErrorTitle: "Notice",
+  updateCheckFailed: (msg) => `Update check failed: ${msg}`,
+  updateOk: "OK",
+  updateVersionLabel: (ver) => `Version: v${ver}`,
 };
 
 export function resolveLocale(pref: LanguagePreference): ActiveLocale {

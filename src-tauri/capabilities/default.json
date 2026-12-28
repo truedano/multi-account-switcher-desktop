@@ -1,9 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Allow only the local sidebar shell webview to invoke Tauri core commands",
+  "description": "Allow only the local sidebar shell webview to invoke Tauri core, updater, and process commands",
   "webviews": ["shell"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "updater:default",
+    "process:allow-restart"
   ]
 }

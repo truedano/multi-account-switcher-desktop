@@ -20,8 +20,26 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4REQ5MDMxODlGODlEMTkKUldRWm5maUpNWkRkS0Z4OTA3VGx0Q2YySW0rVnZJL1A2dDIzTVAwWWhIKzZKeUtvU2hNdFo3U3AK",
+      "endpoints": [
+        "https://github.com/truedano/multi-account-switcher-desktop/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
