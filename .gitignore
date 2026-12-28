@@ -1,0 +1,24 @@
+# Dependencies & build outputs
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+
+# Local env & temp files
+.env
+.env.*
+*.tmp
+
+# Exported account backup files (avoid accidental commits)
+multi-account-settings-*.json
