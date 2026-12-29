@@ -894,9 +894,19 @@ function bindEvents(): void {
   });
 
   appEl.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
+    let mouseDownOnSelf = false;
+    if (el.dataset.action === "close-modal-backdrop") {
+      el.addEventListener("mousedown", (e) => {
+        mouseDownOnSelf = e.target === el;
+      });
+    }
     el.addEventListener("click", (e) => {
       const action = el.dataset.action!;
-      if (action === "close-modal-backdrop" && e.target !== el) return;
+      if (action === "close-modal-backdrop") {
+        const shouldClose = mouseDownOnSelf && e.target === el;
+        mouseDownOnSelf = false;
+        if (!shouldClose) return;
+      }
       switch (action) {
         case "toggle-search":
           searchExpanded = !searchExpanded;
