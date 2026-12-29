@@ -47,8 +47,14 @@ export interface Strings {
   deleteConfirmBody: (name: string) => string;
   clearConfirmBody: (name: string) => string;
   downloadsTitle: string;
-  downloadsOpenFolder: string;
   downloadsClearFinished: string;
+  downloadsRevealFile: string;
+  downloadsOpenFile: string;
+  downloadsRemoveItem: string;
+  downloadsSearchPlaceholder: string;
+  downloadsNoMatches: string;
+  downloadsToday: string;
+  downloadsYesterday: string;
   downloadsEmptyTitle: string;
   downloadsEmptyBody: string;
   downloadsInProgress: string;
@@ -92,6 +98,7 @@ export interface Strings {
   msgCreated: string;
   msgMissingUrlForAccount: string;
   msgBackupInvalid: (code: string) => string;
+  msgDownloadFileMissing: string;
   dragHint: string;
   updateCheckButton: string;
   updateChecking: string;
@@ -162,10 +169,16 @@ const ZH_HANT: Strings = {
   clearConfirmBody: (name) =>
     `確定要清除「${name}」的所有 Cookie、localStorage、快取與最後網址嗎？\n\n此操作會登出該帳號，且不影響其他帳號。`,
   downloadsTitle: "下載",
-  downloadsOpenFolder: "開啟資料夾",
-  downloadsClearFinished: "清除已完成",
+  downloadsClearFinished: "清除紀錄",
+  downloadsRevealFile: "在資料夾中顯示",
+  downloadsOpenFile: "開啟檔案",
+  downloadsRemoveItem: "從清單移除",
+  downloadsSearchPlaceholder: "搜尋下載紀錄…",
+  downloadsNoMatches: "找不到符合的下載紀錄",
+  downloadsToday: "今天",
+  downloadsYesterday: "昨天",
   downloadsEmptyTitle: "尚無下載項目",
-  downloadsEmptyBody: "下載紀錄會顯示在這裡（最多保留 50 筆，不儲存原始 URL）；檔案會保存在系統的「下載」資料夾。",
+  downloadsEmptyBody: "下載紀錄會顯示在這裡（最多保留 50 筆，不儲存原始 URL）；每次下載時會詢問儲存位置。",
   downloadsInProgress: "下載中…",
   downloadsCompleted: "已完成",
   downloadsFailed: (msg) => `失敗：${msg}`,
@@ -214,6 +227,7 @@ const ZH_HANT: Strings = {
   msgCreated: "已建立槽位",
   msgMissingUrlForAccount: "尚未設定此帳號的起始網址，請先至「設定」加入常用網址。",
   msgBackupInvalid: (code) => `備份檔無效：${code}`,
+  msgDownloadFileMissing: "找不到該檔案或資料夾（可能已被移動或刪除）",
   dragHint: "平鋪檢視下可拖曳卡片調整順序",
   updateCheckButton: "檢查更新",
   updateChecking: "檢查中…",
@@ -284,10 +298,16 @@ const EN: Strings = {
   clearConfirmBody: (name) =>
     `Clear all cookies, localStorage, cache, and last URL for "${name}"?\n\nThis will sign out the account without affecting other accounts.`,
   downloadsTitle: "Downloads",
-  downloadsOpenFolder: "Open folder",
-  downloadsClearFinished: "Clear finished",
+  downloadsClearFinished: "Clear history",
+  downloadsRevealFile: "Show in folder",
+  downloadsOpenFile: "Open file",
+  downloadsRemoveItem: "Remove from list",
+  downloadsSearchPlaceholder: "Search downloads…",
+  downloadsNoMatches: "No matching downloads found",
+  downloadsToday: "Today",
+  downloadsYesterday: "Yesterday",
   downloadsEmptyTitle: "No downloads yet",
-  downloadsEmptyBody: "Download history (up to 50 items, without raw URLs) appears here. Files are saved in your Downloads folder.",
+  downloadsEmptyBody: "Download history (up to 50 items, without raw URLs) appears here. You will be asked where to save each download.",
   downloadsInProgress: "Downloading…",
   downloadsCompleted: "Completed",
   downloadsFailed: (msg) => `Failed: ${msg}`,
@@ -336,6 +356,7 @@ const EN: Strings = {
   msgCreated: "Slot created",
   msgMissingUrlForAccount: "Start URL is not set. Add a URL in Settings first.",
   msgBackupInvalid: (code) => `Invalid backup: ${code}`,
+  msgDownloadFileMissing: "File or folder not found (it may have been moved or deleted)",
   dragHint: "Drag cards in Flat view to reorder",
   updateCheckButton: "Check for updates",
   updateChecking: "Checking…",

@@ -62,6 +62,7 @@ mod tests {
             }],
             max_cached_web_views: 4,
             language: crate::models::LanguagePreference::ZhHant,
+            download_dir: Some("C:\\CustomDownloads".to_string()),
         };
 
         save_settings(&dir, &settings).expect("save_settings should succeed");

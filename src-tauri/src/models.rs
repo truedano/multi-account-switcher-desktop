@@ -30,6 +30,8 @@ pub struct AppSettings {
     pub max_cached_web_views: usize,
     #[serde(default)]
     pub language: LanguagePreference,
+    #[serde(default)]
+    pub download_dir: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -40,6 +42,7 @@ impl Default for AppSettings {
             accounts: Vec::new(),
             max_cached_web_views: crate::lru_pool::DEFAULT_POOL_CAPACITY,
             language: LanguagePreference::System,
+            download_dir: None,
         }
     }
 }

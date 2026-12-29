@@ -809,29 +809,127 @@ body.is-dragging * {
 }
 
 /* Downloads */
+.download-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .download-card {
   background: var(--surface-lowest);
   border: 1px solid var(--outline-variant);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.download-card:hover {
+  border-color: var(--outline);
+}
+
+.download-type-badge {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+}
+
+.download-type-badge.pdf {
+  background: #fdecec;
+  color: #b42318;
+}
+
+.download-type-badge.image {
+  background: #eef4ff;
+  color: #175cd3;
+}
+
+.download-type-badge.archive {
+  background: #fef6ee;
+  color: #b93815;
+}
+
+.download-type-badge.video {
+  background: #f4f3ff;
+  color: #5925dc;
+}
+
+.download-type-badge.doc {
+  background: #ecfdf3;
+  color: #067647;
+}
+
+.download-card-main {
+  min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .download-name {
   font-size: 13px;
   font-weight: 600;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.download-name-btn {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: var(--on-surface);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.download-name-btn:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.download-path {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .download-status {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--on-surface-variant);
 }
 
 .download-status.failed {
   color: var(--error);
+}
+
+.download-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Context menu */

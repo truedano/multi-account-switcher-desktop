@@ -86,6 +86,7 @@ let snapshot: AppSnapshot = {
 let pageView: PageView = "browser";
 let searchExpanded = false;
 let searchQuery = "";
+let downloadSearchQuery = "";
 let groupingMode: AccountGroupingMode = "NONE";
 let selectedGroup: string | null = null;
 const collapsedSections = new Set<string>();
@@ -361,33 +362,137 @@ const SETTINGS_ICON_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill=
   </header>`;
 }
 
+function downloadFileBadge(filename: string): { label: string; kind: string } {
+  const dot = filename.lastIndexOf(".");
+  const ext = dot >= 0 && dot < filename.length - 1 ? filename.slice(dot + 1).toLowerCase() : "";
+  const label = (ext ? ext.slice(0, 4) : "file").toUpperCase();
+  if (ext === "pdf") return { label: "PDF", kind: "pdf" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) {
+    return { label, kind: "image" };
+  }
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) {
+    return { label, kind: "archive" };
+  }
+  if (["mp4", "mkv", "mov", "webm", "avi", "mp3", "wav"].includes(ext)) {
+    return { label, kind: "video" };
+  }
+  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "md", "json"].includes(ext)) {
+    return { label, kind: "doc" };
+  }
+  return { label, kind: "other" };
+}
+
+function parentFolderOf(filePath: string | null): string | null {
+  if (!filePath) return null;
+  const idx = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
+  return idx > 0 ? filePath.slice(0, idx) : null;
+}
+
+function formatShortTime(millis: number): string {
+  if (!millis) return "";
+  const d = new Date(millis);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function dateGroupLabel(millis: number, todayLabel: string, yesterdayLabel: string): string {
+  const d = new Date(millis || Date.now());
+  const now = new Date();
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+  if (diffDays === 0) return todayLabel;
+  if (diffDays === 1) return yesterdayLabel;
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 function renderDownloadsPage(): string {
   const t = getStrings(snapshot.settings.language);
   const hasFinished = snapshot.downloads.some((d) => d.status !== "IN_PROGRESS");
+  const q = downloadSearchQuery.trim().toLowerCase();
+  const filtered = q
+    ? snapshot.downloads.filter(
+        (d) =>
+          d.filename.toLowerCase().includes(q) ||
+          (d.filePath ?? "").toLowerCase().includes(q)
+      )
+    : snapshot.downloads;
 
-  const body =
-    snapshot.downloads.length === 0
-      ? `<div class="surface-card" style="text-align:center; padding:40px 24px;">
-           <div style="font-size:15px; font-weight:600;">${escapeHtml(t.downloadsEmptyTitle)}</div>
-           <div class="form-helper" style="font-size:12px;">${escapeHtml(t.downloadsEmptyBody)}</div>
-         </div>`
-      : snapshot.downloads
+  let body: string;
+  if (snapshot.downloads.length === 0) {
+    body = `<div class="surface-card" style="text-align:center; padding:40px 24px;">
+      <div style="font-size:15px; font-weight:600;">${escapeHtml(t.downloadsEmptyTitle)}</div>
+      <div class="form-helper" style="font-size:12px;">${escapeHtml(t.downloadsEmptyBody)}</div>
+    </div>`;
+  } else if (filtered.length === 0) {
+    body = `<div class="surface-card" style="text-align:center; padding:28px 24px;">
+      <div class="form-helper" style="font-size:13px;">${escapeHtml(t.downloadsNoMatches)}</div>
+    </div>`;
+  } else {
+    const groups: { label: string; items: DownloadRecord[] }[] = [];
+    for (const item of filtered) {
+      const label = dateGroupLabel(item.updatedAtMillis, t.downloadsToday, t.downloadsYesterday);
+      const existing = groups.find((g) => g.label === label);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.push({ label, items: [item] });
+      }
+    }
+
+    body = groups
+      .map((group) => {
+        const cards = group.items
           .map((item) => {
-            let statusText = t.downloadsInProgress;
+            const badge = downloadFileBadge(item.filename);
+            const timeText = formatShortTime(item.updatedAtMillis);
+            const metaParts: string[] = [];
             if (item.status === "COMPLETED") {
-              statusText =
-                item.bytesDownloaded > 0
-                  ? `${t.downloadsCompleted} · ${formatBytes(item.bytesDownloaded)}`
-                  : t.downloadsCompleted;
+              metaParts.push(t.downloadsCompleted);
+              if (item.bytesDownloaded > 0) metaParts.push(formatBytes(item.bytesDownloaded));
             } else if (item.status === "FAILED") {
-              statusText = t.downloadsFailed(item.errorMessage ?? "Error");
+              metaParts.push(t.downloadsFailed(item.errorMessage ?? "Error"));
+            } else {
+              metaParts.push(t.downloadsInProgress);
             }
+            if (timeText) metaParts.push(timeText);
+
+            const folder = parentFolderOf(item.filePath);
+            const nameHtml =
+              item.status === "COMPLETED" && item.filePath
+                ? `<button type="button" class="download-name-btn" data-open-file="${escapeHtml(item.filePath)}" title="${escapeHtml(t.downloadsOpenFile)}">${escapeHtml(item.filename)}</button>`
+                : `<div class="download-name">${escapeHtml(item.filename)}</div>`;
+
+            const revealBtn =
+              item.status === "COMPLETED" && item.filePath
+                ? `<button type="button" class="icon-btn" data-reveal-file="${escapeHtml(item.filePath)}" title="${escapeHtml(t.downloadsRevealFile)}">
+                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                   </button>`
+                : "";
+
             return `<div class="download-card">
-              <div class="download-name">${escapeHtml(item.filename)}</div>
-              <div class="download-status ${item.status === "FAILED" ? "failed" : ""}">${escapeHtml(statusText)}</div>
+              <div class="download-type-badge ${badge.kind}">${escapeHtml(badge.label)}</div>
+              <div class="download-card-main">
+                ${nameHtml}
+                ${folder ? `<div class="download-path" title="${escapeHtml(folder)}">${escapeHtml(folder)}</div>` : ""}
+                <div class="download-status ${item.status === "FAILED" ? "failed" : ""}">${escapeHtml(metaParts.join(" · "))}</div>
+              </div>
+              <div class="download-actions">
+                ${revealBtn}
+                <button type="button" class="icon-btn danger" data-remove-download="${escapeHtml(item.id)}" title="${escapeHtml(t.downloadsRemoveItem)}">✕</button>
+              </div>
             </div>`;
           })
           .join("");
+        return `<div class="section-label">${escapeHtml(group.label)}</div><div class="download-group-list">${cards}</div>`;
+      })
+      .join("");
+  }
+
+  const searchHtml =
+    snapshot.downloads.length > 0
+      ? `<input id="download-search-input" class="search-input" type="text" placeholder="${escapeHtml(t.downloadsSearchPlaceholder)}" value="${escapeHtml(downloadSearchQuery)}" />`
+      : "";
 
   return `<div class="full-page">
     <div class="page-inner">
@@ -397,10 +502,10 @@ function renderDownloadsPage(): string {
           <span class="page-title">${escapeHtml(t.downloadsTitle)}</span>
         </div>
         <div class="row-gap">
-          <button type="button" class="btn-secondary" data-action="open-downloads-folder">${escapeHtml(t.downloadsOpenFolder)}</button>
           ${hasFinished ? `<button type="button" class="btn-text" data-action="clear-finished-downloads">${escapeHtml(t.downloadsClearFinished)}</button>` : ""}
         </div>
       </div>
+      ${searchHtml}
       ${body}
     </div>
   </div>`;
@@ -706,6 +811,20 @@ function bindEvents(): void {
     });
   }
 
+  const downloadSearchInput = document.getElementById("download-search-input") as HTMLInputElement | null;
+  if (downloadSearchInput) {
+    downloadSearchInput.addEventListener("input", () => {
+      downloadSearchQuery = downloadSearchInput.value;
+      const caret = downloadSearchInput.selectionStart ?? downloadSearchQuery.length;
+      render();
+      const restored = document.getElementById("download-search-input") as HTMLInputElement | null;
+      if (restored) {
+        restored.focus();
+        restored.setSelectionRange(caret, caret);
+      }
+    });
+  }
+
   const settingsUrlEl = document.getElementById("settings-url-input") as HTMLInputElement | null;
   if (settingsUrlEl) {
     settingsUrlEl.addEventListener("input", () => {
@@ -859,6 +978,31 @@ function bindEvents(): void {
     });
   });
 
+  appEl.querySelectorAll<HTMLElement>("[data-open-file]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const filePath = btn.dataset.openFile!;
+      void invoke("open_download_file", { filePath }).catch((err) => {
+        showToast(String(err) === "FILE_NOT_FOUND" ? t.msgDownloadFileMissing : String(err));
+      });
+    });
+  });
+
+  appEl.querySelectorAll<HTMLElement>("[data-remove-download]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.removeDownload!;
+      void invoke<AppSnapshot>("remove_download_record", { id }).then(applySnapshot);
+    });
+  });
+
+  appEl.querySelectorAll<HTMLElement>("[data-reveal-file]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const filePath = btn.dataset.revealFile!;
+      void invoke("reveal_download_file", { filePath }).catch((err) => {
+        showToast(String(err) === "FILE_NOT_FOUND" ? t.msgDownloadFileMissing : String(err));
+      });
+    });
+  });
+
   appEl.querySelectorAll<HTMLElement>("[data-set-default-url]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const url = btn.dataset.setDefaultUrl!;
@@ -934,9 +1078,6 @@ function bindEvents(): void {
           break;
         case "nav-reload":
           void invoke("nav_reload");
-          break;
-        case "open-downloads-folder":
-          void invoke("open_downloads_folder").catch((err) => showToast(String(err)));
           break;
         case "clear-finished-downloads":
           void invoke<AppSnapshot>("clear_finished_downloads").then(applySnapshot);

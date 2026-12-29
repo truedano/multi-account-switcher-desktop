@@ -121,6 +121,153 @@ fn close_account_popups(app: &AppHandle, account_id: &str) {
     }
 }
 
+fn resolve_download_destination(
+    configured_dir: Option<&str>,
+    original_destination: &std::path::Path,
+) -> PathBuf {
+    let Some(dir_str) = configured_dir.map(str::trim).filter(|s| !s.is_empty()) else {
+        return original_destination.to_path_buf();
+    };
+    let dir = PathBuf::from(dir_str);
+    if !dir.is_absolute() {
+        return original_destination.to_path_buf();
+    }
+    if !dir.exists() && std::fs::create_dir_all(&dir).is_err() {
+        return original_destination.to_path_buf();
+    }
+    let raw_name = original_destination
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    let filename = url_policy::sanitize_filename(raw_name);
+    dir.join(filename)
+}
+
+fn handle_download_event(
+    app: &AppHandle,
+    parent_window: Option<&tauri::Window>,
+    event: DownloadEvent<'_>,
+) -> bool {
+    let state = app.state::<AppState>();
+    match event {
+        DownloadEvent::Requested { destination, .. } => {
+            let configured_dir = state
+                .settings
+                .lock()
+                .ok()
+                .and_then(|s| s.download_dir.clone());
+            let default_target =
+                resolve_download_destination(configured_dir.as_deref(), destination);
+            let default_name = default_target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(url_policy::sanitize_filename)
+                .unwrap_or_else(|| "download".to_string());
+
+            let mut dialog = rfd::FileDialog::new().set_file_name(&default_name);
+            if let Some(parent_dir) = default_target.parent() {
+                dialog = dialog.set_directory(parent_dir);
+            }
+            if let Some(win) = parent_window {
+                dialog = dialog.set_parent(win);
+            } else if let Some(main_win) = app.get_window(MAIN_WINDOW_LABEL) {
+                dialog = dialog.set_parent(&main_win);
+            }
+
+            // Show native Save As dialog directly on the main thread (tauri-plugin-dialog's
+            // blocking_save_file deadlocks here because it dispatches back to main thread).
+            let Some(chosen_path) = dialog.save_file() else {
+                return false;
+            };
+            *destination = chosen_path;
+
+            if let Some(chosen_dir) = destination.parent() {
+                let chosen_dir_str = chosen_dir.to_string_lossy().to_string();
+                if let Ok(mut settings) = state.settings.lock() {
+                    if settings.download_dir.as_deref() != Some(chosen_dir_str.as_str()) {
+                        settings.download_dir = Some(chosen_dir_str);
+                        let _ = store::save_settings(&state.data_dir, &settings);
+                    }
+                }
+            }
+
+            let raw_name = destination
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("download");
+            let filename = url_policy::sanitize_filename(raw_name);
+            let id = format!("dl_{}", now_millis());
+            let record = DownloadRecord {
+                id,
+                filename,
+                status: DownloadItemStatus::InProgress,
+                bytes_downloaded: 0,
+                total_bytes: None,
+                file_path: Some(destination.to_string_lossy().to_string()),
+                mime_type: None,
+                error_message: None,
+                updated_at_millis: now_millis(),
+            };
+            if let Ok(mut list) = state.downloads.lock() {
+                *list = download_history::append_or_update(&list, record);
+                let _ = store::save_downloads(&state.data_dir, &list);
+            }
+            let _ = app.emit("downloads-updated", ());
+        }
+        DownloadEvent::Finished { path, success, .. } => {
+            let file_path_str = path.as_ref().map(|p| p.to_string_lossy().to_string());
+            let filename = path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(url_policy::sanitize_filename)
+                .unwrap_or_else(|| "download".to_string());
+            let bytes = path
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let record = DownloadRecord {
+                id: format!("dl_{}_{}", now_millis(), filename.len()),
+                filename,
+                status: if success {
+                    DownloadItemStatus::Completed
+                } else {
+                    DownloadItemStatus::Failed
+                },
+                bytes_downloaded: bytes,
+                total_bytes: Some(bytes),
+                file_path: file_path_str,
+                mime_type: None,
+                error_message: if success {
+                    None
+                } else {
+                    Some("Download failed".to_string())
+                },
+                updated_at_millis: now_millis(),
+            };
+            if let Ok(mut list) = state.downloads.lock() {
+                let existing_id = list
+                    .iter()
+                    .find(|r| {
+                        r.status == DownloadItemStatus::InProgress
+                            && r.filename == record.filename
+                    })
+                    .map(|r| r.id.clone());
+                let mut updated = record;
+                if let Some(eid) = existing_id {
+                    updated.id = eid;
+                }
+                *list = download_history::append_or_update(&list, updated);
+                let _ = store::save_downloads(&state.data_dir, &list);
+            }
+            let _ = app.emit("downloads-updated", ());
+        }
+        _ => {}
+    }
+    true
+}
+
 fn create_new_window_response(
     app: &AppHandle,
     account_id: &str,
@@ -142,6 +289,7 @@ fn create_new_window_response(
     };
 
     let nested_app = app.clone();
+    let dl_app = app.clone();
     let nested_account_id = account_id.to_string();
     let nested_display_name = account_display_name.to_string();
 
@@ -155,6 +303,10 @@ fn create_new_window_response(
             if !trimmed.is_empty() {
                 let _ = win.set_title(trimmed);
             }
+        })
+        .on_download(move |wv, event| {
+            let win = wv.window();
+            handle_download_event(&dl_app, Some(&win), event)
         })
         .on_new_window(move |nested_url, nested_features| {
             create_new_window_response(
@@ -357,86 +509,9 @@ fn create_account_webview(
                 features,
             )
         })
-        .on_download(move |_wv, event| {
-            let state = app_for_dl.state::<AppState>();
-            match event {
-                DownloadEvent::Requested { destination, .. } => {
-                    let raw_name = destination
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("download");
-                    let filename = url_policy::sanitize_filename(raw_name);
-                    let id = format!("dl_{}", now_millis());
-                    let record = DownloadRecord {
-                        id,
-                        filename,
-                        status: DownloadItemStatus::InProgress,
-                        bytes_downloaded: 0,
-                        total_bytes: None,
-                        file_path: Some(destination.to_string_lossy().to_string()),
-                        mime_type: None,
-                        error_message: None,
-                        updated_at_millis: now_millis(),
-                    };
-                    if let Ok(mut list) = state.downloads.lock() {
-                        *list = download_history::append_or_update(&list, record);
-                        let _ = store::save_downloads(&state.data_dir, &list);
-                    }
-                    let _ = app_for_dl.emit("downloads-updated", ());
-                }
-                DownloadEvent::Finished { path, success, .. } => {
-                    let file_path_str = path.as_ref().map(|p| p.to_string_lossy().to_string());
-                    let filename = path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                        .map(url_policy::sanitize_filename)
-                        .unwrap_or_else(|| "download".to_string());
-                    let bytes = path
-                        .as_ref()
-                        .and_then(|p| std::fs::metadata(p).ok())
-                        .map(|m| m.len())
-                        .unwrap_or(0);
-                    let record = DownloadRecord {
-                        id: format!("dl_{}_{}", now_millis(), filename.len()),
-                        filename,
-                        status: if success {
-                            DownloadItemStatus::Completed
-                        } else {
-                            DownloadItemStatus::Failed
-                        },
-                        bytes_downloaded: bytes,
-                        total_bytes: Some(bytes),
-                        file_path: file_path_str,
-                        mime_type: None,
-                        error_message: if success {
-                            None
-                        } else {
-                            Some("Download failed".to_string())
-                        },
-                        updated_at_millis: now_millis(),
-                    };
-                    if let Ok(mut list) = state.downloads.lock() {
-                        // Replace latest matching in-progress entry when possible.
-                        let existing_id = list
-                            .iter()
-                            .find(|r| {
-                                r.status == DownloadItemStatus::InProgress
-                                    && r.filename == record.filename
-                            })
-                            .map(|r| r.id.clone());
-                        let mut updated = record;
-                        if let Some(eid) = existing_id {
-                            updated.id = eid;
-                        }
-                        *list = download_history::append_or_update(&list, updated);
-                        let _ = store::save_downloads(&state.data_dir, &list);
-                    }
-                    let _ = app_for_dl.emit("downloads-updated", ());
-                }
-                _ => {}
-            }
-            true
+        .on_download(move |wv, event| {
+            let win = wv.window();
+            handle_download_event(&app_for_dl, Some(&win), event)
         });
 
     #[cfg(target_os = "windows")]
@@ -922,26 +997,85 @@ fn clear_finished_downloads(state: tauri::State<'_, AppState>) -> Result<AppSnap
 }
 
 #[tauri::command]
-fn open_downloads_folder(app: AppHandle) -> Result<(), String> {
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|e| e.to_string())?;
+fn remove_download_record(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<AppSnapshot, String> {
+    {
+        let mut list = state.downloads.lock().map_err(|_| "downloads lock poisoned")?;
+        list.retain(|r| r.id != id);
+        store::save_downloads(&state.data_dir, &list)?;
+    }
+    Ok(snapshot_from_state(&state, false, Vec::new()))
+}
+
+#[tauri::command]
+fn open_download_file(file_path: String) -> Result<(), String> {
+    let path = PathBuf::from(file_path.trim());
+    if file_path.trim().is_empty() || !path.is_absolute() || !path.is_file() {
+        return Err("FILE_NOT_FOUND".to_string());
+    }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg(&dir)
+        std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&dir)
+            .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn reveal_download_file(file_path: String) -> Result<(), String> {
+    let path = PathBuf::from(file_path.trim());
+    if file_path.trim().is_empty() || !path.is_absolute() {
+        return Err("FILE_NOT_FOUND".to_string());
+    }
+    if path.exists() {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(&path)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("explorer")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    Err("FILE_NOT_FOUND".to_string())
 }
 
 #[tauri::command]
@@ -1096,7 +1230,9 @@ pub fn run() {
             nav_reload,
             nav_home,
             clear_finished_downloads,
-            open_downloads_folder,
+            remove_download_record,
+            open_download_file,
+            reveal_download_file,
             export_backup_json,
             write_backup_file,
             read_backup_file,
@@ -1169,5 +1305,24 @@ mod tests {
         assert!(is_popup_for_account(&p10, "acc_10"));
         assert!(!is_popup_for_account("slot-acc_1", "acc_1"));
         assert_ne!(next_popup_label("acc_1"), next_popup_label("acc_1"));
+    }
+
+    #[test]
+    fn resolve_download_destination_uses_configured_dir_and_falls_back_when_invalid() {
+        let original = std::env::temp_dir().join("default_dl").join("report:v1?.pdf");
+        let custom_dir = std::env::temp_dir().join(format!("mas_dl_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&custom_dir);
+
+        assert_eq!(resolve_download_destination(None, &original), original);
+        assert_eq!(
+            resolve_download_destination(Some("relative/path"), &original),
+            original
+        );
+
+        let resolved = resolve_download_destination(custom_dir.to_str(), &original);
+        assert_eq!(resolved, custom_dir.join("report_v1_.pdf"));
+        assert!(custom_dir.is_dir());
+
+        let _ = std::fs::remove_dir_all(&custom_dir);
     }
 }
