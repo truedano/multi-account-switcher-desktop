@@ -161,6 +161,32 @@ textarea {
   transition: background 0.12s ease;
 }
 
+.icon-btn-badged {
+  position: relative;
+}
+
+.toolbar-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--surface);
+}
+
+.toolbar-dot.done {
+  background: #12b76a;
+}
+
+.toolbar-dot.error {
+  background: var(--error);
+}
+
+.toolbar-dot.in-progress {
+  background: var(--primary);
+}
+
 .icon-btn:hover {
   background: var(--surface);
 }

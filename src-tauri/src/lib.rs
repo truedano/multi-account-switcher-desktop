@@ -251,7 +251,14 @@ fn handle_download_event(
                     .iter()
                     .find(|r| {
                         r.status == DownloadItemStatus::InProgress
-                            && r.filename == record.filename
+                            && record.file_path.is_some()
+                            && r.file_path == record.file_path
+                    })
+                    .or_else(|| {
+                        list.iter().find(|r| {
+                            r.status == DownloadItemStatus::InProgress
+                                && r.filename == record.filename
+                        })
                     })
                     .map(|r| r.id.clone());
                 let mut updated = record;

@@ -87,6 +87,10 @@ let pageView: PageView = "browser";
 let searchExpanded = false;
 let searchQuery = "";
 let downloadSearchQuery = "";
+let hasUnreadDownloads = false;
+let hasDownloadErrorBadge = false;
+let downloadsBaselineReady = false;
+let knownDownloadStates = new Map<string, DownloadItemStatus>();
 let groupingMode: AccountGroupingMode = "NONE";
 let selectedGroup: string | null = null;
 const collapsedSections = new Set<string>();
@@ -98,7 +102,7 @@ let openMenu: { accountId: string; top: number; right: number } | null = null;
 let suppressClickAfterDrag = false;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
-let appVersion = "0.1.1";
+let appVersion = "0.1.2";
 let isCheckingUpdate = false;
 let pendingUpdate: Update | null = null;
 
@@ -167,6 +171,20 @@ async function syncWebviewVisibility(): Promise<void> {
 }
 
 function applySnapshot(next: AppSnapshot): void {
+  if (!downloadsBaselineReady) {
+    downloadsBaselineReady = true;
+  } else if (pageView !== "downloads") {
+    for (const item of next.downloads) {
+      const prev = knownDownloadStates.get(item.id);
+      if (prev !== item.status && item.status === "COMPLETED") {
+        hasUnreadDownloads = true;
+      } else if (prev !== item.status && item.status === "FAILED") {
+        hasUnreadDownloads = true;
+        hasDownloadErrorBadge = true;
+      }
+    }
+  }
+  knownDownloadStates = new Map(next.downloads.map((d) => [d.id, d.status]));
   snapshot = next;
   render();
 }
@@ -202,6 +220,10 @@ async function handleSwitchAccount(accountId: string): Promise<void> {
 async function openPage(next: PageView): Promise<void> {
   openMenu = null;
   pageView = next;
+  if (next === "downloads") {
+    hasUnreadDownloads = false;
+    hasDownloadErrorBadge = false;
+  }
   render();
   await syncWebviewVisibility();
 }
@@ -356,7 +378,13 @@ const SETTINGS_ICON_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill=
     <div class="toolbar-left">${left}</div>
     <div class="toolbar-right">
       ${navButtons}
-      <button type="button" class="icon-btn ${pageView === "downloads" ? "active" : ""}" data-action="go-downloads" title="${escapeHtml(t.downloads)}">${activeDownloads > 0 ? activeDownloads : "↓"}</button>
+      <button type="button" class="icon-btn icon-btn-badged ${pageView === "downloads" ? "active" : ""}" data-action="go-downloads" title="${escapeHtml(t.downloads)}">${activeDownloads > 0 ? activeDownloads : "↓"}${
+        activeDownloads > 0
+          ? `<span class="toolbar-dot in-progress"></span>`
+          : hasUnreadDownloads
+            ? `<span class="toolbar-dot ${hasDownloadErrorBadge ? "error" : "done"}"></span>`
+            : ""
+      }</button>
       <button type="button" class="icon-btn ${pageView === "settings" ? "active" : ""}" data-action="go-settings" title="${escapeHtml(t.settings)}" aria-label="${escapeHtml(t.settings)}">${SETTINGS_ICON_SVG}</button>
     </div>
   </header>`;
