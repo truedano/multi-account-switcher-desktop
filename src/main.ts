@@ -102,7 +102,7 @@ let openMenu: { accountId: string; top: number; right: number } | null = null;
 let suppressClickAfterDrag = false;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
-let appVersion = "0.1.2";
+let appVersion = "0.1.3";
 let isCheckingUpdate = false;
 let pendingUpdate: Update | null = null;
 
