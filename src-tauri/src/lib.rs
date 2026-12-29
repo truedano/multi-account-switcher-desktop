@@ -13,13 +13,16 @@ use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::webview::DownloadEvent;
+use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse};
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, Manager,
-    PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WindowEvent,
+    PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+
+static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const SHELL_WEBVIEW_LABEL: &str = "shell";
@@ -95,6 +98,78 @@ pub fn sanitize_slot_id(raw: &str) -> String {
 
 fn slot_webview_label(account_id: &str) -> String {
     format!("slot-{}", sanitize_slot_id(account_id))
+}
+
+fn popup_label_prefix(account_id: &str) -> String {
+    format!("popup-{}-", sanitize_slot_id(account_id))
+}
+
+fn next_popup_label(account_id: &str) -> String {
+    let seq = POPUP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}{}", popup_label_prefix(account_id), seq)
+}
+
+fn is_popup_for_account(label: &str, account_id: &str) -> bool {
+    label.starts_with(&popup_label_prefix(account_id))
+}
+
+fn close_account_popups(app: &AppHandle, account_id: &str) {
+    for (label, wv_window) in app.webview_windows() {
+        if is_popup_for_account(&label, account_id) {
+            let _ = wv_window.close();
+        }
+    }
+}
+
+fn create_new_window_response(
+    app: &AppHandle,
+    account_id: &str,
+    account_display_name: &str,
+    url: tauri::Url,
+    features: NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    if !matches!(
+        url_policy::classify_url(url.as_str()),
+        url_policy::UrlAction::OpenInApp(_)
+    ) {
+        return NewWindowResponse::Deny;
+    }
+
+    let popup_label = next_popup_label(account_id);
+    let initial_title = match url.host_str().filter(|h| !h.is_empty()) {
+        Some(host) => format!("{account_display_name} — {host}"),
+        None => account_display_name.to_string(),
+    };
+
+    let nested_app = app.clone();
+    let nested_account_id = account_id.to_string();
+    let nested_display_name = account_display_name.to_string();
+
+    let builder = WebviewWindowBuilder::new(app, popup_label, WebviewUrl::External(url))
+        .title(initial_title)
+        .inner_size(1100.0, 760.0)
+        .window_features(features)
+        .focused(true)
+        .on_document_title_changed(|win, title| {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                let _ = win.set_title(trimmed);
+            }
+        })
+        .on_new_window(move |nested_url, nested_features| {
+            create_new_window_response(
+                &nested_app,
+                &nested_account_id,
+                &nested_display_name,
+                nested_url,
+                nested_features,
+            )
+        });
+
+    match builder.build() {
+        Ok(window) => NewWindowResponse::Create { window },
+        Err(_) => NewWindowResponse::Deny,
+    }
 }
 
 /// Deterministic 16-byte identifier reserved for macOS 14+ WKWebsiteDataStore(forIdentifier:).
@@ -269,7 +344,19 @@ fn create_account_webview(
         .map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
 
     let app_for_dl = app.clone();
+    let app_for_nw = app.clone();
+    let nw_account_id = safe_id.clone();
+    let nw_display_name = account.display_name.clone();
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
+        .on_new_window(move |url, features| {
+            create_new_window_response(
+                &app_for_nw,
+                &nw_account_id,
+                &nw_display_name,
+                url,
+                features,
+            )
+        })
         .on_download(move |_wv, event| {
             let state = app_for_dl.state::<AppState>();
             match event {
@@ -481,6 +568,7 @@ async fn delete_account(
     state: tauri::State<'_, AppState>,
     account_id: String,
 ) -> Result<AppSnapshot, String> {
+    close_account_popups(&app, &account_id);
     if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
         close_slot_webview(&window, &account_id);
     }
@@ -512,6 +600,7 @@ async fn clear_account_data(
     state: tauri::State<'_, AppState>,
     account_id: String,
 ) -> Result<AppSnapshot, String> {
+    close_account_popups(&app, &account_id);
     if let Some(window) = app.get_window(MAIN_WINDOW_LABEL) {
         close_slot_webview(&window, &account_id);
     }
@@ -1068,5 +1157,17 @@ mod tests {
         let (pos, size) = compute_content_rect_from_ratios(ratios, 1916, 1029);
         assert_eq!((pos.x, pos.y), (379, 67));
         assert_eq!((size.width, size.height), (1537, 962));
+    }
+
+    #[test]
+    fn popup_labels_scope_cleanly_per_account_without_prefix_collision() {
+        let p1 = next_popup_label("acc_1");
+        let p10 = next_popup_label("acc_10");
+
+        assert!(is_popup_for_account(&p1, "acc_1"));
+        assert!(!is_popup_for_account(&p10, "acc_1"));
+        assert!(is_popup_for_account(&p10, "acc_10"));
+        assert!(!is_popup_for_account("slot-acc_1", "acc_1"));
+        assert_ne!(next_popup_label("acc_1"), next_popup_label("acc_1"));
     }
 }
